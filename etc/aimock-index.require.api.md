@@ -1880,6 +1880,113 @@ export interface CustomToolDefinition {
 // @public
 type CutUnits = "text" | "json";
 
+// @public (undocumented)
+export type DecisionAnswer = {
+    name: string | null;
+} & ({
+    type: "predicate";
+    probability: number;
+} | {
+    type: "choice";
+    choice: string | boolean;
+    confidence: number;
+    probabilities: {
+        value: string | boolean;
+        probability: number;
+    }[];
+} | {
+    type: "score";
+    score: number;
+    confidence: number;
+    probabilities: {
+        value: number;
+        label: string;
+        probability: number;
+    }[];
+} | {
+    type: "refusal";
+});
+
+// @public (undocumented)
+export type DecisionInstructionPart = {
+    type: "input_text";
+    text: string;
+} | {
+    type: "input_image";
+    image_url: string;
+    detail?: "low" | "high" | "auto" | "original" | null;
+} | {
+    type: "input_json";
+    data: Record<string, unknown> | Record<string, unknown>[];
+};
+
+// @public (undocumented)
+export type DecisionQuestion = {
+    name?: string;
+    instructions: string | DecisionInstructionPart[];
+} & ({
+    type: "predicate";
+} | {
+    type: "choice";
+    choices: {
+        value: string | boolean;
+        description?: string;
+    }[];
+} | {
+    type: "score";
+    levels: {
+        label: string;
+        description?: string;
+    }[];
+});
+
+// @public (undocumented)
+export type DecisionsFactory = (body: DecisionsRequest) => DecisionsResult | Promise<DecisionsResult>;
+
+// @public (undocumented)
+export type DecisionsMatch = Pick<FixtureMatch, "model" | "inputText" | "context" | "sequenceIndex" | "questionNames">;
+
+// @public (undocumented)
+export interface DecisionsReply {
+    // (undocumented)
+    answers: DecisionAnswer[];
+    // (undocumented)
+    usage?: DecisionUsage;
+}
+
+// @public (undocumented)
+export interface DecisionsRequest {
+    // (undocumented)
+    [key: string]: unknown;
+    input: string | object[];
+    // (undocumented)
+    model: string;
+    // (undocumented)
+    questions: DecisionQuestion[];
+}
+
+// @public (undocumented)
+export type DecisionsResult = DecisionsReply | ErrorResponse;
+
+// @public (undocumented)
+export interface DecisionUsage {
+    // (undocumented)
+    input_tokens: number;
+    // (undocumented)
+    input_tokens_details: {
+        cached_tokens: number;
+        cache_write_tokens: number;
+    };
+    // (undocumented)
+    output_tokens: number;
+    // (undocumented)
+    output_tokens_details: {
+        reasoning_tokens: number;
+    };
+    // (undocumented)
+    total_tokens: number;
+}
+
 // @public
 export const DEFAULT_AGUI_RECORD_BUFFER_BYTES: number;
 
@@ -2336,6 +2443,7 @@ export interface FixtureFileEntry {
         userMessage?: string;
         systemMessage?: string | string[];
         inputText?: string;
+        questionNames?: FixtureMatch["questionNames"];
         embeddingRequest?: FixtureMatch["embeddingRequest"];
         toolCallId?: string;
         toolResultContains?: string;
@@ -2347,7 +2455,7 @@ export interface FixtureFileEntry {
         turnIndex?: number;
         hasToolResult?: boolean;
         requestHash?: string;
-        endpoint?: "chat" | "image" | "speech" | "transcription" | "translation" | "video" | "embedding" | "audio-gen" | "elevenlabs-tts" | "elevenlabs-voice-design" | "elevenlabs-voice" | "elevenlabs-voice-get" | "elevenlabs-voice-delete" | "elevenlabs-stt" | "elevenlabs-audio-isolation" | "byteplus-tts" | "fal-audio" | "fal" | "realtime" | "realtime-transcription" | "realtime-translation" | "openai-live" | "catalog";
+        endpoint?: "chat" | "image" | "speech" | "transcription" | "translation" | "video" | "embedding" | "decisions" | "audio-gen" | "elevenlabs-tts" | "elevenlabs-voice-design" | "elevenlabs-voice" | "elevenlabs-voice-get" | "elevenlabs-voice-delete" | "elevenlabs-stt" | "elevenlabs-audio-isolation" | "byteplus-tts" | "fal-audio" | "fal" | "realtime" | "realtime-transcription" | "realtime-translation" | "openai-live" | "catalog";
         catalogRequest?: CatalogRequestMatch;
         context?: string;
     };
@@ -2504,13 +2612,14 @@ export interface FixtureMatch {
         dimensions?: unknown;
     };
     // (undocumented)
-    endpoint?: "chat" | "image" | "speech" | "transcription" | "translation" | "video" | "embedding" | "audio-gen" | "elevenlabs-tts" | "elevenlabs-voice-design" | "elevenlabs-voice" | "elevenlabs-voice-get" | "elevenlabs-voice-delete" | "elevenlabs-stt" | "elevenlabs-audio-isolation" | "byteplus-tts" | "fal-audio" | "fal" | "realtime" | "realtime-transcription" | "realtime-translation" | "openai-live" | "catalog";
+    endpoint?: "chat" | "image" | "speech" | "transcription" | "translation" | "video" | "embedding" | "decisions" | "audio-gen" | "elevenlabs-tts" | "elevenlabs-voice-design" | "elevenlabs-voice" | "elevenlabs-voice-get" | "elevenlabs-voice-delete" | "elevenlabs-stt" | "elevenlabs-audio-isolation" | "byteplus-tts" | "fal-audio" | "fal" | "realtime" | "realtime-transcription" | "realtime-translation" | "openai-live" | "catalog";
     hasToolResult?: boolean;
     // (undocumented)
     inputText?: string | RegExp;
     // (undocumented)
     model?: string | RegExp;
     predicate?: (req: ChatCompletionRequest, sent?: SentRequest) => boolean;
+    questionNames?: (string | null)[];
     requestHash?: string;
     // (undocumented)
     responseFormat?: string;
@@ -3455,6 +3564,8 @@ export class LLMock {
     on(match: FixtureMatch, response: FixtureFileResponse | ResponseFactory, opts?: FixtureOpts): this;
     // (undocumented)
     onAudio(input: string | RegExp, response: AudioResponse): this;
+    // (undocumented)
+    onDecisions(match: DecisionsMatch, reply: DecisionsResult | DecisionsFactory, opts?: Pick<FixtureOpts, "chaos">): this;
     // (undocumented)
     onElevenLabsTTS(text: string | RegExp, response: AudioResponse): this;
     // (undocumented)

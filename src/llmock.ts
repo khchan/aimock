@@ -4,7 +4,12 @@ import { isLiveResponse, markServerOwnedFixtures } from "./helpers.js";
 import type {
   AudioResponse,
   ChaosConfig,
+  DecisionsFactory,
+  DecisionsMatch,
+  DecisionsRequest,
+  DecisionsResult,
   EmbeddingFixtureOpts,
+  ErrorResponse,
   FalQueueOpts,
   Fixture,
   FixtureFileEntry,
@@ -18,6 +23,7 @@ import type {
   MisbehaviorConfig,
   MisbehaviorFaultId,
   Mountable,
+  RawJSONResponse,
   RecordConfig,
   ResponseFactory,
   StreamFilter,
@@ -48,6 +54,7 @@ import {
   MisbehaviorConfigError,
   holdStreamIssues,
   holdValueIssues,
+  decisionsFixtureIssue,
 } from "./fixture-loader.js";
 import {
   loadFixtureFileWithServices,
@@ -132,6 +139,8 @@ export class LLMock {
     // add time, never ignored.
     const holdIssues = [...holdValueIssues(fixture), ...holdStreamIssues(fixture)];
     if (holdIssues.length > 0) throw new TypeError(holdIssues.join("; "));
+    const decisionIssue = decisionsFixtureIssue(fixture);
+    if (decisionIssue) throw new TypeError(decisionIssue);
     const misbehaviorEnabled = this.misbehaviorEnabled;
     // A fixture loaded from a file holds its `misbehavior` key until enabled.
     if (misbehaviorEnabled) enableHeldFixtureMisbehavior(fixture);
@@ -395,6 +404,20 @@ export class LLMock {
     opts?: EmbeddingFixtureOpts,
   ): this {
     return this.on({ inputText: pattern }, response, opts);
+  }
+
+  onDecisions(
+    match: DecisionsMatch,
+    reply: DecisionsResult | DecisionsFactory,
+    opts?: Pick<FixtureOpts, "chaos">,
+  ): this {
+    const wrap = (result: DecisionsResult): RawJSONResponse | ErrorResponse =>
+      "error" in result ? result : { json: result };
+    const response: RawJSONResponse | ErrorResponse | ResponseFactory =
+      typeof reply === "function"
+        ? async (_request, sent) => wrap(await reply(sent?.body as DecisionsRequest))
+        : wrap(reply);
+    return this.on({ ...match, endpoint: "decisions" }, response, opts);
   }
 
   onJsonOutput(pattern: string | RegExp, jsonContent: object | string, opts?: FixtureOpts): this {

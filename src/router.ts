@@ -13,6 +13,7 @@ import type {
   ChatMessage,
   ContentPart,
   CustomToolDefinition,
+  DecisionsRequest,
   Fixture,
   ToolDefinition,
   RawWireId,
@@ -336,8 +337,13 @@ export function matchFixtureDiagnostic(
   requestTransform?: (req: ChatCompletionRequest) => ChatCompletionRequest,
   options?: MatchOptions,
 ): MatchFixtureDiagnostic {
+  const inboundDecisions = req._endpointType === "decisions";
+  const decisions = inboundDecisions
+    ? (sentRequestOf(req)?.body as DecisionsRequest | undefined)
+    : undefined;
   // Apply transform once before matching — used for stripping dynamic data
   const effective = requestTransform ? requestTransform(req) : req;
+  const reqEndpoint = inboundDecisions ? "decisions" : effective._endpointType;
   const useExactMatch = !!requestTransform;
   // In record mode the server proxies to the upstream on a miss, so a fixture
   // already captured for an EARLIER turn must NOT shadow a longer (later-turn)
@@ -373,6 +379,10 @@ export function matchFixtureDiagnostic(
 
   for (const fixture of fixtures) {
     const { match } = fixture;
+    const decisionsInjection = inboundDecisions && isOneShotError(fixture);
+
+    if (match.questionNames !== undefined && match.endpoint !== "decisions") continue;
+    if (inboundDecisions !== (match.endpoint === "decisions") && !decisionsInjection) continue;
 
     // A provider error recorded while recording is on never answers: the same
     // request sent again goes to the provider (see recorded-errors.ts).
@@ -389,7 +399,7 @@ export function matchFixtureDiagnostic(
 
     // predicate — if present, must return true (receives original request, and the request as
     // the client sent it where the handler recorded one)
-    if (match.predicate !== undefined) {
+    if (match.predicate !== undefined && !decisionsInjection) {
       if (!match.predicate(req, sentRequestOf(req))) continue;
     }
 
@@ -398,7 +408,6 @@ export function matchFixtureDiagnostic(
     // 2. If request has _endpointType but fixture doesn't, skip fixtures
     //    whose response type is incompatible (prevents generic chat fixtures
     //    from matching image/speech/video requests and causing 500s)
-    const reqEndpoint = effective._endpointType as string | undefined;
     const response = fixture.response;
     const liveResponse = isLiveResponse(response);
     if (reqEndpoint === "openai-live") {
@@ -491,6 +500,16 @@ export function matchFixtureDiagnostic(
     // If fixture omits context, match any request regardless of _context.
     if (match.context !== undefined) {
       if (effective._context !== match.context) continue;
+    }
+
+    if (inboundDecisions && match.questionNames !== undefined) {
+      const names = match.questionNames;
+      if (
+        !Array.isArray(names) ||
+        decisions?.questions.length !== names.length ||
+        decisions.questions.some((question, i) => (question.name ?? null) !== names[i])
+      )
+        continue;
     }
 
     // userMessage — case-sensitive match against the last user message content.
@@ -625,22 +644,17 @@ export function matchFixtureDiagnostic(
       if (!found) continue;
     }
 
-    // inputText — case-sensitive match against the embedding input text.
-    // Same rationale as userMessage above: fixture authors specify exact strings.
     if (match.inputText !== undefined) {
-      const embeddingInput = effective.embeddingInput;
-      // `undefined` means the request carried no embedding input (a non-embedding
-      // request) — skip. An explicit empty string (`""`) is a genuinely-empty
-      // embedding input and must be allowed through so `inputText: ""` can match.
-      if (embeddingInput === undefined) continue;
+      const input = inboundDecisions ? decisions?.input : effective.embeddingInput;
+      if (typeof input !== "string") continue;
       if (typeof match.inputText === "string") {
         if (useExactMatch) {
-          if (embeddingInput !== match.inputText) continue;
+          if (input !== match.inputText) continue;
         } else {
-          if (!embeddingInput.includes(match.inputText)) continue;
+          if (!input.includes(match.inputText)) continue;
         }
       } else {
-        if (!regexTest(match.inputText, embeddingInput)) continue;
+        if (!regexTest(match.inputText, input)) continue;
       }
     }
 

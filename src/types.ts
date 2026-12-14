@@ -262,6 +262,8 @@ export interface FixtureMatch {
    */
   systemMessage?: string | string[] | RegExp;
   inputText?: string | RegExp;
+  /** Ordered Decisions question names, with null for unnamed questions. */
+  questionNames?: (string | null)[];
   /**
    * Exact embedding operation, input shape and requested dimensions. Recordings
    * set this to keep batches and widths distinct across Ollama and OpenAI wire
@@ -326,6 +328,7 @@ export interface FixtureMatch {
     | "translation"
     | "video"
     | "embedding"
+    | "decisions"
     | "audio-gen"
     | "elevenlabs-tts"
     | "elevenlabs-voice-design"
@@ -1176,7 +1179,7 @@ export type ChaosAction = "drop" | "malformed" | "rateLimit" | "disconnect";
  * what a fixture needs when it answers on something the normalised request leaves out, such as a
  * header (`anthropic-beta`), a field only one provider has (`thinking`, `context_management`,
  * `store`, `include`), or the path a gateway put in front. Given to a `predicate` and a response
- * factory on OpenAI Chat Completions, OpenAI Responses (HTTP), Anthropic Messages and Gemini
+ * factory on OpenAI Chat Completions, Responses (HTTP), Decisions, Anthropic Messages and Gemini
  * `generateContent` / `streamGenerateContent`; `undefined` on every other surface.
  */
 export interface SentRequest {
@@ -1345,6 +1348,68 @@ export interface Fixture {
 
 export type FixtureOpts = Omit<Fixture, "match" | "response">;
 export type EmbeddingFixtureOpts = Pick<FixtureOpts, "latency" | "chaos">;
+
+export type DecisionInstructionPart =
+  | { type: "input_text"; text: string }
+  | { type: "input_image"; image_url: string; detail?: "low" | "high" | "auto" | "original" | null }
+  | { type: "input_json"; data: Record<string, unknown> | Record<string, unknown>[] };
+
+export type DecisionQuestion = {
+  name?: string;
+  instructions: string | DecisionInstructionPart[];
+} & (
+  | { type: "predicate" }
+  | { type: "choice"; choices: { value: string | boolean; description?: string }[] }
+  | { type: "score"; levels: { label: string; description?: string }[] }
+);
+
+export interface DecisionsRequest {
+  model: string;
+  /** Text or an array of opaque message and tool items. */
+  input: string | object[];
+  questions: DecisionQuestion[];
+  [key: string]: unknown;
+}
+
+export type DecisionAnswer = { name: string | null } & (
+  | { type: "predicate"; probability: number }
+  | {
+      type: "choice";
+      choice: string | boolean;
+      confidence: number;
+      probabilities: { value: string | boolean; probability: number }[];
+    }
+  | {
+      type: "score";
+      score: number;
+      confidence: number;
+      probabilities: { value: number; label: string; probability: number }[];
+    }
+  | { type: "refusal" }
+);
+
+export interface DecisionUsage {
+  input_tokens: number;
+  input_tokens_details: { cached_tokens: number; cache_write_tokens: number };
+  output_tokens: number;
+  output_tokens_details: { reasoning_tokens: number };
+  total_tokens: number;
+}
+
+export type DecisionsMatch = Pick<
+  FixtureMatch,
+  "model" | "inputText" | "context" | "sequenceIndex" | "questionNames"
+>;
+
+export interface DecisionsReply {
+  answers: DecisionAnswer[];
+  usage?: DecisionUsage;
+}
+
+export type DecisionsResult = DecisionsReply | ErrorResponse;
+export type DecisionsFactory = (
+  body: DecisionsRequest,
+) => DecisionsResult | Promise<DecisionsResult>;
 /**
  * Options for the fal queue/run fixture builders. Adds `billableUnits`, which
  * is emitted as the `x-fal-billable-units` header on the completed
@@ -1528,6 +1593,7 @@ export interface FixtureFileEntry {
      */
     systemMessage?: string | string[];
     inputText?: string;
+    questionNames?: FixtureMatch["questionNames"];
     /** Mirrors the exact embedding request match in FixtureMatch. */
     embeddingRequest?: FixtureMatch["embeddingRequest"];
     toolCallId?: string;
@@ -1561,6 +1627,7 @@ export interface FixtureFileEntry {
       | "translation"
       | "video"
       | "embedding"
+      | "decisions"
       | "audio-gen"
       | "elevenlabs-tts"
       | "elevenlabs-voice-design"

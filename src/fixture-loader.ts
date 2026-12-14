@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type {
   ChatCompletionRequest,
+  ErrorResponse,
   Fixture,
   FixtureFile,
   FixtureFileEntry,
@@ -43,6 +44,7 @@ import { MCP_FAKES_ECHO_LIMIT } from "./constants.js";
 import { getUsageFieldDefinition } from "./response/usage/fields.js";
 import { validateHold } from "./response/hold.js";
 import { catalogFixtureIssues } from "./catalog-fixture.js";
+import { validateDecisionsQuestionNames, validateDecisionsReply } from "./decision-contract.js";
 import {
   copyFixtureMisbehaviorPosition,
   parseMisbehavior,
@@ -158,6 +160,9 @@ export function entryToFixture(
       userMessage: entry.match.userMessage,
       systemMessage: entry.match.systemMessage,
       inputText: entry.match.inputText,
+      ...(entry.match.questionNames !== undefined && {
+        questionNames: entry.match.questionNames,
+      }),
       ...(entry.match.embeddingRequest !== undefined && {
         embeddingRequest: entry.match.embeddingRequest,
       }),
@@ -359,7 +364,10 @@ export function fixturesOf(
   const fixtures: Fixture[] = [];
   for (const [index, entry] of (parsed as FixtureFile).fixtures.entries()) {
     try {
-      fixtures.push(entryToFixture(entry, logger, liveOptions, { file: source, index }));
+      const fixture = entryToFixture(entry, logger, liveOptions, { file: source, index });
+      const issue = decisionsFixtureIssue(fixture);
+      if (issue) throw new TypeError(`${filePath} fixture ${index}: ${issue}`);
+      fixtures.push(fixture);
     } catch (error) {
       if (!(error instanceof InvalidFixtureMatchError)) throw error;
       warn(logger, `Skipping fixture at index ${index} in ${filePath}: ${error.message}`);
@@ -1083,21 +1091,35 @@ export function isInjectableStatus(status: unknown): status is number {
   return Number.isInteger(status) && status >= 200 && status <= 999;
 }
 
-/**
- * An injected error is only a valid response for endpoints that can carry an
- * error envelope. Mirrors the router's endpoint-compat table
- * (matchFixtureDiagnostic in router.ts): error responses are compatible with
- * chat / embedding / realtime* / fal / the four elevenlabs-voice* slots and
- * with requests that carry no endpoint type, but NOT with multimedia endpoints
- * (image, speech, video, transcription, …). Whether files / fine-tuning /
- * batches belong here is an open design question — not widened yet.
- */
+export function errorResponseIssues(
+  response: ErrorResponse,
+  endpoint: FixtureMatch["endpoint"],
+): string[] {
+  const issues: string[] = [];
+  const { status, retryAfter } = response;
+  if (!response.error.message) issues.push("error.message is empty");
+  if (status !== undefined && !isInjectableStatus(status)) {
+    issues.push(
+      `error status ${status} is not a valid HTTP status code — must be ${INJECTED_STATUS_RANGE}`,
+    );
+  }
+  if (
+    endpoint === "decisions" &&
+    retryAfter !== undefined &&
+    (!Number.isSafeInteger(retryAfter) || retryAfter < 0)
+  ) {
+    issues.push("retryAfter must be a nonnegative integer");
+  }
+  return issues;
+}
+
 function isErrorEndpointCompatible(req: ChatCompletionRequest): boolean {
   const reqEndpoint = req._endpointType as string | undefined;
   return (
     reqEndpoint === undefined ||
     reqEndpoint === "chat" ||
     reqEndpoint === "embedding" ||
+    reqEndpoint === "decisions" ||
     reqEndpoint.startsWith("realtime") ||
     reqEndpoint === "fal" ||
     reqEndpoint === "elevenlabs-voice-design" ||
@@ -1258,6 +1280,7 @@ export const HOLD_ENDPOINT_STREAMS = {
   translation: false,
   video: false,
   embedding: false,
+  decisions: false,
   "audio-gen": false,
   "elevenlabs-tts": false,
   "elevenlabs-voice-design": false,
@@ -1308,13 +1331,39 @@ export function holdValueIssues(fixture: Fixture): string[] {
     .map((issue) => issue.message);
 }
 
+export function decisionsFixtureIssue(fixture: Fixture): string | undefined {
+  const issue = decisionsRuleIssue(fixture);
+  if (issue || fixture.match.endpoint !== "decisions") return issue;
+  const { response } = fixture;
+  if (typeof response !== "function" && isErrorResponse(response)) {
+    return errorResponseIssues(response, "decisions")[0];
+  }
+}
+
+function decisionsRuleIssue({ match, response }: Fixture): string | undefined {
+  const names = match.questionNames;
+  if (names !== undefined) {
+    if (match.endpoint !== "decisions") return 'match.questionNames requires endpoint "decisions"';
+    const finding = validateDecisionsQuestionNames(names);
+    if (finding) return finding.message;
+  }
+  if (match.endpoint !== "decisions" || typeof response === "function") return;
+  if (isErrorResponse(response)) return;
+  const validation = validateDecisionsReply(
+    isJSONResponse(response) ? response.json : undefined,
+    names,
+  );
+  if ("issue" in validation) return `Decisions response.json: ${validation.issue.message}`;
+}
+
 export function validateFixtures(
   fixtures: Fixture[],
   liveOptions?: LiveOptions,
 ): ValidationResult[] {
   const results: ValidationResult[] = [];
 
-  const seenUserMessages = new Map<string, number>();
+  const seenMatches = new Map<string, number>();
+  let hasDecisionsCatchAll = false;
 
   for (let i = 0; i < fixtures.length; i++) {
     const original = fixtures[i];
@@ -1363,6 +1412,9 @@ export function validateFixtures(
         });
       }
     }
+
+    const decisionIssue = decisionsRuleIssue(f);
+    if (decisionIssue) results.push({ severity: "error", fixtureIndex: i, message: decisionIssue });
 
     // Skip response-shape validation for function responses — they are
     // evaluated at runtime so we cannot statically inspect them.
@@ -1550,22 +1602,8 @@ export function validateFixtures(
 
       // Error response checks
       if (isErrorResponse(response)) {
-        if (!response.error.message) {
-          results.push({
-            severity: "error",
-            fixtureIndex: i,
-            message: "error.message is empty",
-          });
-        }
-        // Shared with `POST /__aimock/error` and `LLMock.nextRequestError`
-        // (see `isInjectableStatus` above): a fixture's status lands on the same
-        // `res.writeHead`, so it is accepted or rejected identically.
-        if (response.status !== undefined && !isInjectableStatus(response.status)) {
-          results.push({
-            severity: "error",
-            fixtureIndex: i,
-            message: `error status ${response.status} is not a valid HTTP status code — must be ${INJECTED_STATUS_RANGE}`,
-          });
+        for (const message of errorResponseIssues(response, f.match.endpoint)) {
+          results.push({ severity: "error", fixtureIndex: i, message });
         }
         // `fallthrough` gates OpenRouter `models[]` failover and is read as
         // `!== false`, so a non-boolean (`"false"`, 0, null) would silently
@@ -2082,16 +2120,7 @@ export function validateFixtures(
 
     // --- Warning checks ---
 
-    // Duplicate userMessage shadowing — two fixtures are only genuine
-    // duplicates when they would match the SAME requests, so the dedup key must
-    // include EVERY match discriminator the router (matchFixtureDiagnostic in
-    // router.ts) actually gates on: userMessage, systemMessage, inputText,
-    // toolCallId, toolResultContains, toolName, model, responseFormat, endpoint,
-    // context, embeddingRequest, sequenceIndex, turnIndex, and hasToolResult. Omitting any of these
-    // (the old key only carried turnIndex/hasToolResult/toolResultContains/
-    // sequenceIndex/context) flags two legitimately-distinct fixtures — e.g. two
-    // that differ ONLY in toolCallId or model — as false duplicates.
-    //
+    // The duplicate key must include every discriminator checked by matchFixtureDiagnostic.
     // `predicate` is a function and cannot be compared for equivalence, so it is
     // never folded into a shared key: a fixture carrying a predicate is treated
     // as unconditionally distinct (keyed by its own index) so it neither shadows
@@ -2102,7 +2131,8 @@ export function validateFixtures(
     // array via join, losing the distinction) — mirroring describeMatch in
     // router.ts.
     const um = f.match.userMessage;
-    if (typeof um === "string" && um) {
+    const decisions = f.match.endpoint === "decisions";
+    if (decisions || (typeof um === "string" && um)) {
       const m = f.match;
       const dedupKey =
         m.predicate !== undefined
@@ -2124,12 +2154,23 @@ export function validateFixtures(
               // Appended only when set, so every key without it is unchanged.
               ...(m.toolNamespace !== undefined ? [`toolNamespace=${m.toolNamespace}`] : []),
               ...(m.embeddingRequest !== undefined ? [JSON.stringify(m.embeddingRequest)] : []),
+              ...(m.endpoint === "decisions" && m.questionNames !== undefined
+                ? [`questionNames=${JSON.stringify(m.questionNames)}`]
+                : []),
               ...(m.requestHash !== undefined ? [`requestHash=${m.requestHash}`] : []),
             ]
               .map((v) => (v === undefined ? "" : String(v)))
               .join("|");
-      const prev = seenUserMessages.get(dedupKey);
-      if (prev !== undefined) {
+      const prev = seenMatches.get(dedupKey);
+      if (decisions && (prev !== undefined || hasDecisionsCatchAll)) {
+        const reason =
+          prev !== undefined ? "duplicate Decisions match" : "earlier Decisions catch-all";
+        results.push({
+          severity: "warning",
+          fixtureIndex: i,
+          message: `${reason} shadows this fixture (questionNames: ${JSON.stringify(m.questionNames) ?? "any"})`,
+        });
+      } else if (prev !== undefined && typeof um === "string") {
         const ref: ValidationRef = {
           rule: "duplicate-user-message",
           userMessage: um,
@@ -2142,14 +2183,14 @@ export function validateFixtures(
           ref,
         });
       } else {
-        seenUserMessages.set(dedupKey, i);
+        seenMatches.set(dedupKey, i);
       }
     }
 
     // Catch-all not in last position
     const match = f.match;
     const hasDiscriminator =
-      match.endpoint !== undefined ||
+      match.questionNames !== undefined ||
       match.context !== undefined ||
       match.userMessage !== undefined ||
       match.systemMessage !== undefined ||
@@ -2167,7 +2208,8 @@ export function validateFixtures(
       match.hasToolResult !== undefined ||
       match.requestHash !== undefined;
 
-    if (!hasDiscriminator && i < fixtures.length - 1) {
+    if (decisions && !hasDiscriminator) hasDecisionsCatchAll = true;
+    if (match.endpoint === undefined && !hasDiscriminator && i < fixtures.length - 1) {
       const ref: ValidationRef = {
         rule: "catch-all-not-last",
         shadowsFrom: i + 1,

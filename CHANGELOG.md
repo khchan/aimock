@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- OpenAI `POST /v1/decisions` supports `onDecisions()`, JSON fixtures, and response factories. Match ordered question names and return predicate, choice, score, or refusal answers in a single batch.
+
 ### Changed
 
 - Ollama clients reading `reasoning_content` must switch to `message.thinking` / `thinking` (#742)

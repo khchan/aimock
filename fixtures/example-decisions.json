@@ -1,0 +1,20 @@
+{
+  "fixtures": [
+    {
+      "match": {
+        "endpoint": "decisions",
+        "model": "gpt-6-luna",
+        "inputText": "ticket",
+        "questionNames": ["urgent", null]
+      },
+      "response": {
+        "json": {
+          "answers": [
+            { "type": "predicate", "name": "urgent", "probability": 0.95 },
+            { "type": "refusal", "name": null }
+          ]
+        }
+      }
+    }
+  ]
+}

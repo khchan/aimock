@@ -126,7 +126,15 @@
             <tr>
               <td>inputText</td>
               <td>string | RegExp</td>
-              <td>Match on embedding input text</td>
+              <td>Match on embedding input text or a Decisions string input</td>
+            </tr>
+            <tr>
+              <td>questionNames</td>
+              <td>(string | null)[]</td>
+              <td>
+                For <a href="#decisions">Decisions</a>, match the entire list of names in order. Use
+                <code>null</code> for each unnamed question.
+              </td>
             </tr>
             <tr>
               <td>embeddingRequest</td>
@@ -245,8 +253,8 @@
               <td>string</td>
               <td>
                 Restrict to endpoint type: chat, image, speech, transcription, video, embedding,
-                openai-live. Search, rerank, and moderation services (added in 1.7.0) are registered
-                through their own fixture APIs rather than via this field
+                decisions, openai-live. Search, rerank, and moderation services (added in 1.7.0) are
+                registered through their own fixture APIs rather than via this field
               </td>
             </tr>
             <tr>
@@ -350,18 +358,18 @@
             index of the earlier fixture being shadowed. This is advisory, not a hard error: the
             check factors in <em>every</em> match discriminator the router gates on when deciding
             whether two fixtures truly collide &mdash; <code>userMessage</code>,
-            <code>systemMessage</code>, <code>inputText</code>, <code>toolCallId</code>,
-            <code>toolResultContains</code>, <code>toolName</code>, <code>toolNamespace</code>,
-            <code>model</code>, <code>responseFormat</code>, <code>endpoint</code>,
-            <code>context</code>, <code>sequenceIndex</code>, <code>turnIndex</code>,
-            <code>hasToolResult</code>, and <code>requestHash</code> &mdash; so two fixtures that
-            differ on any one of them do not trigger the warning. A <code>predicate</code> is a
-            function that cannot be compared for equivalence, so any fixture carrying one is keyed
-            by its own identity: it is treated as unconditionally distinct and never reported as a
-            duplicate (and two fixtures with distinct predicates are likewise treated as distinct).
-            Only fixtures with no differentiator at all will truly shadow on match &mdash; that's
-            the case where the second is never reached because the first wins. That is the case
-            worth investigating.
+            <code>systemMessage</code>, <code>inputText</code>, <code>questionNames</code>,
+            <code>toolCallId</code>, <code>toolResultContains</code>, <code>toolName</code>,
+            <code>toolNamespace</code>, <code>model</code>, <code>responseFormat</code>,
+            <code>endpoint</code>, <code>context</code>, <code>sequenceIndex</code>,
+            <code>turnIndex</code>, <code>hasToolResult</code>, and <code>requestHash</code> &mdash;
+            so two fixtures that differ on any one of them do not trigger the warning. A
+            <code>predicate</code> is a function that cannot be compared for equivalence, so any
+            fixture carrying one is keyed by its own identity: it is treated as unconditionally
+            distinct and never reported as a duplicate (and two fixtures with distinct predicates
+            are likewise treated as distinct). Only fixtures with no differentiator at all will
+            truly shadow on match &mdash; that's the case where the second is never reached because
+            the first wins. That is the case worth investigating.
           </li>
           <li>
             <strong>Catch-all not last</strong> &mdash; a fixture with an empty <code>match</code>
@@ -1562,6 +1570,53 @@ builderMock.onLive({ model: "gpt-live-1" }, transcript);</code></pre>
             <a href="/model-misbehavior#journal">misbehavior journal result</a> on a supported wire.
           </p>
         </div>
+
+        <h2 id="decisions">OpenAI Decisions</h2>
+        <p>
+          Point your OpenAI client at the server&rsquo;s <code>/v1</code> base URL. Each
+          <code>decisions.create</code> call selects one fixture for the whole batch. Return one
+          answer per question in order. Echo the name or use <code>null</code>
+          for an unnamed question. A refusal replaces only that answer.
+        </p>
+        <div class="code-block">
+          <pre><code>mock.onDecisions(
+  { inputText: /ticket/i, questionNames: ["urgent", null] },
+  { answers: [
+    { type: "predicate", name: "urgent", probability: 0.95 },
+    { type: "refusal", name: null }
+  ] }
+);</code></pre>
+        </div>
+        <p>
+          In a
+          <a href="https://github.com/CopilotKit/aimock/blob/main/fixtures/example-decisions.json"
+            >JSON fixture</a
+          >, set <code>match.endpoint</code> to <code>"decisions"</code> and put the answers in
+          <code>response.json.answers</code>. If you specify <code>match.questionNames</code>,
+          static answers must have the same names in the same order. Use <code>null</code> for an
+          unnamed question.
+        </p>
+        <p>
+          For dynamic replies, pass a function as the second argument to <code>onDecisions</code>.
+          It receives a copy of the request body. For message arrays, omit
+          <code>inputText</code> and inspect <code>input</code> in the function. The journal exposes
+          the request as <code>requestBody</code>.
+        </p>
+        <p>
+          Supply the
+          <a href="https://developers.openai.com/api/reference/resources/decisions/methods/create"
+            >OpenAI answer fields</a
+          >, including confidence and the full probability distribution for choices and scores. Keep
+          boolean and string choices distinct. A score is the weighted mean of the zero-based level
+          indices. The response echoes the model. Token counts default to zero unless you supply
+          <code>usage</code> alongside <code>answers</code>.
+        </p>
+        <p>
+          Use <code>chaos.latencyMs</code> for delay or return
+          <code>{ status: 429, error: { message: "Slow down" } }</code>
+          for an error. A miss returns HTTP 404, or 503 in strict mode. Decisions never forwards
+          requests to an upstream provider, even in record mode.
+        </p>
 
         <h2>Loading Fixtures</h2>
 

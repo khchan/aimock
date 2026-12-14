@@ -1941,6 +1941,7 @@ describe("OpenAPI route catalog", () => {
       ELEVENLABS_VOICE_CREATE_PATH: ["POST /v1/text-to-voice"],
       ELEVENLABS_VOICE_DESIGN_PATH: ["POST /v1/text-to-voice/design"],
       ELEVENLABS_VOICE_RE: ["GET /v1/voices/{voice_id}", "DELETE /v1/voices/{voice_id}"],
+      DECISIONS_PATH: ["POST /v1/decisions"],
       EMBEDDINGS_PATH: ["POST /v1/embeddings"],
       FAL_QUEUE_REQUESTS_RE: [
         "GET /fal/queue/requests/{requestId}",

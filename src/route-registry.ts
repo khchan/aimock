@@ -40,6 +40,7 @@ export const GEMINI_LIVE_PATH =
 export const MESSAGES_PATH = "/v1/messages";
 export const MESSAGES_COUNT_PATH = "/v1/messages/count_tokens";
 export const EMBEDDINGS_PATH = "/v1/embeddings";
+export const DECISIONS_PATH = "/v1/decisions";
 export const COHERE_CHAT_PATH = "/v2/chat";
 export const COHERE_EMBED_PATH = "/v2/embed";
 export const SEARCH_PATH = "/search";
@@ -339,6 +340,7 @@ export const ROUTE_DEFINITIONS: RouteDefinition[] = [
   { method: "POST", path: COHERE_CHAT_PATH, service: "cohere", description: "Cohere chat" },
   { method: "POST", path: COHERE_EMBED_PATH, service: "cohere", description: "Cohere embed" },
   { method: "POST", path: EMBEDDINGS_PATH, service: "openai", description: "OpenAI embeddings" },
+  { method: "POST", path: DECISIONS_PATH, service: "openai", description: "OpenAI Decisions" },
   {
     method: "POST",
     path: IMAGES_PATH,

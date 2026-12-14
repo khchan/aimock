@@ -40,6 +40,7 @@ import { GEMINI_OPENAI_PREFIX } from "./provider-auth.js";
 import { matchFixtureDiagnostic, recordMatchOptions, type MatchOptions } from "./router.js";
 import {
   validateFixtures,
+  decisionsFixtureIssue,
   entryToFixture,
   isInjectableStatus,
   INJECTED_STATUS_RANGE,
@@ -182,6 +183,7 @@ import {
   resetEventIdCounter,
 } from "./gemini-interactions.js";
 import { handleEmbeddings } from "./embeddings.js";
+import { handleDecisions } from "./decisions.js";
 import { handleImages, handleImageEdit, handleImageVariations } from "./images.js";
 import { handleSpeech } from "./speech.js";
 import { handleTranscription } from "./transcription.js";
@@ -310,6 +312,7 @@ import {
   MESSAGES_PATH,
   MESSAGES_COUNT_PATH,
   EMBEDDINGS_PATH,
+  DECISIONS_PATH,
   COHERE_CHAT_PATH,
   COHERE_EMBED_PATH,
   SEARCH_PATH,
@@ -3109,6 +3112,10 @@ export async function createServerWithResolvedAuth(
   mounts?: Array<{ path: string; handler: Mountable }>,
   serviceFixtures?: ServiceFixtures,
 ): Promise<ServerInstance> {
+  for (const [index, fixture] of fixtures.entries()) {
+    const issue = decisionsFixtureIssue(fixture);
+    if (issue) throw new TypeError(`fixtures[${index}]: ${issue}`);
+  }
   const logger = new Logger(options?.logLevel ?? "silent");
   // Mounts-array rule (spec 5.2): one server-owned array for every use below.
   // A caller's array is that array, so a later `LLMock.mount()` push is seen.
@@ -5045,6 +5052,17 @@ async function startServer(
         await handleCohereEmbed(req, res, raw, fixtures, journal, defaults, setCorsHeaders);
       } catch (err: unknown) {
         routeError(req, res, err, pathname);
+      }
+      return;
+    }
+
+    if (originalPathname === DECISIONS_PATH && req.method === "POST") {
+      try {
+        const raw = await readBody(req);
+        ensureRawFixturePositions();
+        await handleDecisions(req, res, raw, fixtures, journal, defaults, setCorsHeaders);
+      } catch (err: unknown) {
+        routeError(req, res, err, pathname, { service: "decisions" });
       }
       return;
     }

@@ -22,6 +22,7 @@ import {
   MESSAGES_PATH,
   MESSAGES_COUNT_PATH,
   EMBEDDINGS_PATH,
+  DECISIONS_PATH,
   COHERE_CHAT_PATH,
   COHERE_EMBED_PATH,
   SEARCH_PATH,
@@ -502,6 +503,137 @@ const COMPONENTS: Record<string, unknown> = {
         properties: {
           input_tokens: { type: "integer" },
           output_tokens: { type: "integer" },
+        },
+      },
+    },
+  },
+  DecisionsRequest: {
+    type: "object",
+    required: ["model", "input", "questions"],
+    properties: {
+      model: { type: "string", minLength: 1 },
+      input: { oneOf: [{ type: "string" }, { type: "array", items: { type: "object" } }] },
+      questions: {
+        type: "array",
+        minItems: 1,
+        maxItems: 400,
+        items: {
+          type: "object",
+          required: ["type", "instructions"],
+          properties: {
+            name: { type: "string" },
+            instructions: {
+              oneOf: [
+                { type: "string" },
+                { type: "array", minItems: 1, items: { type: "object" } },
+              ],
+            },
+            type: { enum: ["predicate", "choice", "score"] },
+            choices: {
+              type: "array",
+              minItems: 2,
+              maxItems: 255,
+              items: {
+                type: "object",
+                required: ["value"],
+                properties: {
+                  value: { type: ["string", "boolean"] },
+                  description: { type: "string" },
+                },
+              },
+            },
+            levels: {
+              type: "array",
+              minItems: 2,
+              maxItems: 10,
+              items: {
+                type: "object",
+                required: ["label"],
+                properties: { label: { type: "string" }, description: { type: "string" } },
+              },
+            },
+          },
+          oneOf: [
+            { properties: { type: { const: "predicate" } } },
+            { properties: { type: { const: "choice" } }, required: ["choices"] },
+            { properties: { type: { const: "score" } }, required: ["levels"] },
+          ],
+        },
+      },
+    },
+  },
+  DecisionsResponse: {
+    type: "object",
+    required: ["model", "answers", "usage"],
+    properties: {
+      model: { type: "string" },
+      answers: {
+        type: "array",
+        minItems: 1,
+        maxItems: 400,
+        items: {
+          type: "object",
+          required: ["type", "name"],
+          properties: {
+            name: { type: ["string", "null"] },
+            type: { enum: ["predicate", "choice", "score", "refusal"] },
+            probability: { type: "number", minimum: 0, maximum: 1 },
+            choice: { type: ["string", "boolean"] },
+            score: { type: "number" },
+            confidence: { type: "number" },
+            probabilities: {
+              type: "array",
+              items: {
+                type: "object",
+                required: ["value", "probability"],
+                properties: {
+                  value: { type: ["string", "boolean", "integer"] },
+                  label: { type: "string" },
+                  probability: { type: "number", minimum: 0, maximum: 1 },
+                },
+              },
+            },
+          },
+          oneOf: [
+            { properties: { type: { const: "predicate" } }, required: ["probability"] },
+            {
+              properties: { type: { const: "choice" } },
+              required: ["choice", "confidence", "probabilities"],
+            },
+            {
+              properties: { type: { const: "score" } },
+              required: ["score", "confidence", "probabilities"],
+            },
+            { properties: { type: { const: "refusal" } } },
+          ],
+        },
+      },
+      usage: {
+        type: "object",
+        required: [
+          "input_tokens",
+          "input_tokens_details",
+          "output_tokens",
+          "output_tokens_details",
+          "total_tokens",
+        ],
+        properties: {
+          input_tokens: { type: "integer" },
+          output_tokens: { type: "integer" },
+          total_tokens: { type: "integer" },
+          input_tokens_details: {
+            type: "object",
+            required: ["cached_tokens", "cache_write_tokens"],
+            properties: {
+              cached_tokens: { type: "integer" },
+              cache_write_tokens: { type: "integer" },
+            },
+          },
+          output_tokens_details: {
+            type: "object",
+            required: ["reasoning_tokens"],
+            properties: { reasoning_tokens: { type: "integer" } },
+          },
         },
       },
     },
@@ -2657,6 +2789,7 @@ const SCHEMA_REFS: Record<string, OperationSchemas> = {
   },
   [`POST ${RESPONSES_PATH}`]: { request: "ResponsesRequest", response: "ResponsesResponse" },
   [`POST ${MESSAGES_PATH}`]: { request: "MessagesRequest", response: "MessagesResponse" },
+  [`POST ${DECISIONS_PATH}`]: { request: "DecisionsRequest", response: "DecisionsResponse" },
   [`POST ${EMBEDDINGS_PATH}`]: { request: "EmbeddingRequest", response: "EmbeddingResponse" },
   [`POST ${COHERE_CHAT_PATH}`]: { request: "CohereChatRequest", response: "CohereChatResponse" },
   [`POST ${COHERE_EMBED_PATH}`]: { request: "CohereEmbedRequest", response: "CohereEmbedResponse" },

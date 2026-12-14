@@ -10,6 +10,15 @@ const chat = {
 const surfaces = [
   embedding,
   {
+    path: "/v1/decisions",
+    method: "POST",
+    body: {
+      model: "m",
+      input: "hello",
+      questions: [{ type: "predicate", instructions: "Greeting?" }],
+    },
+  },
+  {
     path: "/v1/text-to-voice/design",
     method: "POST",
     body: { voice_description: "A warm narrator voice" },
@@ -44,6 +53,7 @@ async function start() {
     },
   });
   mock.onEmbedding("hello", { embedding: [0.1, 0.2] });
+  mock.onDecisions({}, { answers: [{ type: "predicate", name: null, probability: 1 }] });
   mock.onMessage("hello", { content: "ok" });
   for (const endpoint of [
     "elevenlabs-voice-design",
